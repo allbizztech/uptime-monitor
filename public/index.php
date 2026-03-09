@@ -238,14 +238,17 @@ if (!isset($_SESSION['user_role'])) {
                                 <!-- Vertical Separator -->
                                 <div class="vr d-none d-sm-block mx-1" style="height: 24px; opacity: 0.2;"></div>
 
-                                <!-- Alert Box (UI Standardized) -->
-                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm opacity-50"
+                                <!-- Premium Alert Toggle -->
+                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm"
                                     style="transition: all 0.3s ease;">
                                     <div class="form-check form-switch mb-0 d-flex align-items-center">
-                                        <input class="form-check-input" type="checkbox" disabled
-                                            style="cursor: not-allowed; width: 2.2em; height: 1.1em;">
+                                        <input class="form-check-input custom-switch-red" type="checkbox"
+                                            id="server-alert-toggle-btn"
+                                            <?= get_setting('server_alerts_enabled') == '1' ? 'checked' : '' ?>
+                                            style="cursor: pointer; width: 2.2em; height: 1.1em;">
                                         <label class="form-check-label small fw-bold text-muted ms-2 mb-0"
-                                            style="font-size: 0.75rem;">
+                                            for="server-alert-toggle-btn"
+                                            style="cursor: pointer; user-select: none; font-size: 0.75rem;">
                                             EMAIL ALERT
                                         </label>
                                     </div>
@@ -331,14 +334,17 @@ if (!isset($_SESSION['user_role'])) {
                                 <!-- Vertical Separator -->
                                 <div class="vr d-none d-sm-block mx-1" style="height: 24px; opacity: 0.2;"></div>
 
-                                <!-- Alert Box (UI Standardized) -->
-                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm opacity-50"
+                                <!-- Premium Alert Toggle -->
+                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm"
                                     style="transition: all 0.3s ease;">
                                     <div class="form-check form-switch mb-0 d-flex align-items-center">
-                                        <input class="form-check-input" type="checkbox" disabled
-                                            style="cursor: not-allowed; width: 2.2em; height: 1.1em;">
+                                        <input class="form-check-input custom-switch-red" type="checkbox"
+                                            id="db-alert-toggle-btn"
+                                            <?= get_setting('db_alerts_enabled') == '1' ? 'checked' : '' ?>
+                                            style="cursor: pointer; width: 2.2em; height: 1.1em;">
                                         <label class="form-check-label small fw-bold text-muted ms-2 mb-0"
-                                            style="font-size: 0.75rem;">
+                                            for="db-alert-toggle-btn"
+                                            style="cursor: pointer; user-select: none; font-size: 0.75rem;">
                                             EMAIL ALERT
                                         </label>
                                     </div>
@@ -346,7 +352,7 @@ if (!isset($_SESSION['user_role'])) {
                             </div>
                         </div>
                         <div class="row mb-3">
-                            <div class="col-md-4 mb-3 mb-md-0">
+                            <div class="col-md-3 mb-3 mb-md-0">
                                 <div class="card text-white bg-info stats-card">
                                     <div class="card-body d-flex align-items-center">
                                         <i class="bi bi-database fs-1 me-3"></i>
@@ -357,7 +363,7 @@ if (!isset($_SESSION['user_role'])) {
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-4 mb-3 mb-md-0">
+                            <div class="col-md-3 mb-3 mb-md-0">
                                 <div class="card text-white bg-success stats-card">
                                     <div class="card-body d-flex align-items-center">
                                         <i class="bi bi-database-check fs-1 me-3"></i>
@@ -368,13 +374,24 @@ if (!isset($_SESSION['user_role'])) {
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-3 mb-3 mb-md-0">
                                 <div class="card text-white bg-danger stats-card">
                                     <div class="card-body d-flex align-items-center">
                                         <i class="bi bi-database-x fs-1 me-3"></i>
                                         <div>
                                             <h6 class="card-title mb-1">Offline</h6>
                                             <h2 class="mb-0" id="down-databases">-</h2>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="card text-white bg-secondary stats-card">
+                                    <div class="card-body d-flex align-items-center">
+                                        <i class="bi bi-hdd-fill fs-1 me-3"></i>
+                                        <div>
+                                            <h6 class="card-title mb-1">Total DB Size</h6>
+                                            <h2 class="mb-0" id="total-db-size">-</h2>
                                         </div>
                                     </div>
                                 </div>
@@ -424,14 +441,17 @@ if (!isset($_SESSION['user_role'])) {
                                 <!-- Vertical Separator -->
                                 <div class="vr d-none d-sm-block mx-1" style="height: 24px; opacity: 0.2;"></div>
 
-                                <!-- Alert Box (UI Standardized) -->
-                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm opacity-50"
+                                <!-- Premium Alert Toggle -->
+                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm"
                                     style="transition: all 0.3s ease;">
                                     <div class="form-check form-switch mb-0 d-flex align-items-center">
-                                        <input class="form-check-input" type="checkbox" disabled
-                                            style="cursor: not-allowed; width: 2.2em; height: 1.1em;">
+                                        <input class="form-check-input custom-switch-red" type="checkbox"
+                                            id="switch-alert-toggle-btn"
+                                            <?= get_setting('switch_alerts_enabled') == '1' ? 'checked' : '' ?>
+                                            style="cursor: pointer; width: 2.2em; height: 1.1em;">
                                         <label class="form-check-label small fw-bold text-muted ms-2 mb-0"
-                                            style="font-size: 0.75rem;">
+                                            for="switch-alert-toggle-btn"
+                                            style="cursor: pointer; user-select: none; font-size: 0.75rem;">
                                             EMAIL ALERT
                                         </label>
                                     </div>
@@ -516,14 +536,17 @@ if (!isset($_SESSION['user_role'])) {
                                 <!-- Vertical Separator -->
                                 <div class="vr d-none d-sm-block mx-1" style="height: 24px; opacity: 0.2;"></div>
 
-                                <!-- Alert Box (UI Standardized) -->
-                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm opacity-50"
+                                <!-- Premium Alert Toggle -->
+                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm"
                                     style="transition: all 0.3s ease;">
                                     <div class="form-check form-switch mb-0 d-flex align-items-center">
-                                        <input class="form-check-input" type="checkbox" disabled
-                                            style="cursor: not-allowed; width: 2.2em; height: 1.1em;">
+                                        <input class="form-check-input custom-switch-red" type="checkbox"
+                                            id="ap-alert-toggle-btn"
+                                            <?= get_setting('ap_alerts_enabled') == '1' ? 'checked' : '' ?>
+                                            style="cursor: pointer; width: 2.2em; height: 1.1em;">
                                         <label class="form-check-label small fw-bold text-muted ms-2 mb-0"
-                                            style="font-size: 0.75rem;">
+                                            for="ap-alert-toggle-btn"
+                                            style="cursor: pointer; user-select: none; font-size: 0.75rem;">
                                             EMAIL ALERT
                                         </label>
                                     </div>
@@ -608,14 +631,17 @@ if (!isset($_SESSION['user_role'])) {
                                 <!-- Vertical Separator -->
                                 <div class="vr d-none d-sm-block mx-1" style="height: 24px; opacity: 0.2;"></div>
 
-                                <!-- Alert Box (UI Standardized) -->
-                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm opacity-50"
+                                <!-- Premium Alert Toggle -->
+                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm"
                                     style="transition: all 0.3s ease;">
                                     <div class="form-check form-switch mb-0 d-flex align-items-center">
-                                        <input class="form-check-input" type="checkbox" disabled
-                                            style="cursor: not-allowed; width: 2.2em; height: 1.1em;">
+                                        <input class="form-check-input custom-switch-red" type="checkbox"
+                                            id="storage-alert-toggle-btn"
+                                            <?= get_setting('storage_alerts_enabled') == '1' ? 'checked' : '' ?>
+                                            style="cursor: pointer; width: 2.2em; height: 1.1em;">
                                         <label class="form-check-label small fw-bold text-muted ms-2 mb-0"
-                                            style="font-size: 0.75rem;">
+                                            for="storage-alert-toggle-btn"
+                                            style="cursor: pointer; user-select: none; font-size: 0.75rem;">
                                             EMAIL ALERT
                                         </label>
                                     </div>
@@ -696,14 +722,17 @@ if (!isset($_SESSION['user_role'])) {
                                 <!-- Vertical Separator -->
                                 <div class="vr d-none d-sm-block mx-1" style="height: 24px; opacity: 0.2;"></div>
 
-                                <!-- Alert Box (UI Standardized) -->
-                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm opacity-50"
+                                <!-- Premium Alert Toggle -->
+                                <div class="alert-box-premium d-flex align-items-center bg-white border border-2 rounded-pill px-3 py-1 shadow-sm"
                                     style="transition: all 0.3s ease;">
                                     <div class="form-check form-switch mb-0 d-flex align-items-center">
-                                        <input class="form-check-input" type="checkbox" disabled
-                                            style="cursor: not-allowed; width: 2.2em; height: 1.1em;">
+                                        <input class="form-check-input custom-switch-red" type="checkbox"
+                                            id="camera-alert-toggle-btn"
+                                            <?= get_setting('camera_alerts_enabled') == '1' ? 'checked' : '' ?>
+                                            style="cursor: pointer; width: 2.2em; height: 1.1em;">
                                         <label class="form-check-label small fw-bold text-muted ms-2 mb-0"
-                                            style="font-size: 0.75rem;">
+                                            for="camera-alert-toggle-btn"
+                                            style="cursor: pointer; user-select: none; font-size: 0.75rem;">
                                             EMAIL ALERT
                                         </label>
                                     </div>
@@ -938,12 +967,54 @@ if (!isset($_SESSION['user_role'])) {
                                 </div>
                                 <div class="card border-0 bg-light shadow-none">
                                     <div class="card-body p-3">
-                                        <div class="form-check form-switch mb-3 ps-5">
+                                        <div class="form-check form-switch mb-2 ps-5">
                                             <input class="form-check-input ms-0" style="margin-left: -2.5rem !important;"
                                                 type="checkbox" id="fingerprint-alerts-enabled"
                                                 <?= get_setting('fingerprint_alerts_enabled') == '1' ? 'checked' : '' ?>>
                                             <label class="form-check-label fw-bold ps-2"
                                                 for="fingerprint-alerts-enabled">Enable Fingerprint Alerts</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2 ps-5">
+                                            <input class="form-check-input ms-0" style="margin-left: -2.5rem !important;"
+                                                type="checkbox" id="server-alerts-enabled"
+                                                <?= get_setting('server_alerts_enabled') == '1' ? 'checked' : '' ?>>
+                                            <label class="form-check-label fw-bold ps-2"
+                                                for="server-alerts-enabled">Enable Server Alerts</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2 ps-5">
+                                            <input class="form-check-input ms-0" style="margin-left: -2.5rem !important;"
+                                                type="checkbox" id="db-alerts-enabled"
+                                                <?= get_setting('db_alerts_enabled') == '1' ? 'checked' : '' ?>>
+                                            <label class="form-check-label fw-bold ps-2"
+                                                for="db-alerts-enabled">Enable Database Alerts</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2 ps-5">
+                                            <input class="form-check-input ms-0" style="margin-left: -2.5rem !important;"
+                                                type="checkbox" id="switch-alerts-enabled"
+                                                <?= get_setting('switch_alerts_enabled') == '1' ? 'checked' : '' ?>>
+                                            <label class="form-check-label fw-bold ps-2"
+                                                for="switch-alerts-enabled">Enable Switch Alerts</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2 ps-5">
+                                            <input class="form-check-input ms-0" style="margin-left: -2.5rem !important;"
+                                                type="checkbox" id="ap-alerts-enabled"
+                                                <?= get_setting('ap_alerts_enabled') == '1' ? 'checked' : '' ?>>
+                                            <label class="form-check-label fw-bold ps-2"
+                                                for="ap-alerts-enabled">Enable AP Alerts</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2 ps-5">
+                                            <input class="form-check-input ms-0" style="margin-left: -2.5rem !important;"
+                                                type="checkbox" id="storage-alerts-enabled"
+                                                <?= get_setting('storage_alerts_enabled') == '1' ? 'checked' : '' ?>>
+                                            <label class="form-check-label fw-bold ps-2"
+                                                for="storage-alerts-enabled">Enable Storage Alerts</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-3 ps-5">
+                                            <input class="form-check-input ms-0" style="margin-left: -2.5rem !important;"
+                                                type="checkbox" id="camera-alerts-enabled"
+                                                <?= get_setting('camera_alerts_enabled') == '1' ? 'checked' : '' ?>>
+                                            <label class="form-check-label fw-bold ps-2"
+                                                for="camera-alerts-enabled">Enable Camera Alerts</label>
                                         </div>
                                         <div class="mb-3">
                                             <label for="alert-email-recipient"
@@ -1102,7 +1173,10 @@ if (!isset($_SESSION['user_role'])) {
                 </div>
             </div>
 
-            <!-- PREVENT BOOTSTRAP DEFAULT DROPDOWN BEHAVIOR FOR DRAGGING -->
+        </div>
+    </div>
+
+                <!-- PREVENT BOOTSTRAP DEFAULT DROPDOWN BEHAVIOR FOR DRAGGING -->
             <style>
                 .hover-bg-light:hover {
                     background-color: #f8f9fa;
@@ -1230,37 +1304,67 @@ if (!isset($_SESSION['user_role'])) {
             </div>
 
             <!-- Bootstrap Bundle with Popper -->
-            <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+            <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
             <!-- Chart.js -->
-            <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+            <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 
             <!-- SortableJS -->
             <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
 
-            <!-- App JS -->
-            <script src="assets/js/app.js"></script>
+            <!-- Pass PHP permissions to JS -->
             <script>
-                // Pass PHP permissions to JS
                 const PERMITTED_MODULES = [
                     <?php if (has_permission('manage_servers'))
                         echo "'servers',"; ?>
-            <?php if (has_permission('manage_databases'))
-                echo "'databases',"; ?>
-            <?php if (has_permission('manage_switches'))
-                echo "'switches',"; ?>
-            <?php if (has_permission('manage_aps'))
-                echo "'aps',"; ?>
-            <?php if (has_permission('manage_storages'))
-                echo "'storages',"; ?>
-            <?php if (has_permission('manage_cameras'))
-                echo "'cameras',"; ?>
-            <?php if (has_permission('manage_fingerprints'))
-                echo "'fingerprints',"; ?>
+                    <?php if (has_permission('manage_databases'))
+                        echo "'databases',"; ?>
+                    <?php if (has_permission('manage_switches'))
+                        echo "'switches',"; ?>
+                    <?php if (has_permission('manage_aps'))
+                        echo "'aps',"; ?>
+                    <?php if (has_permission('manage_storages'))
+                        echo "'storages',"; ?>
+                    <?php if (has_permission('manage_cameras'))
+                        echo "'cameras',"; ?>
+                    <?php if (has_permission('manage_fingerprints'))
+                        echo "'fingerprints',"; ?>
                 ];
             </script>
-            <script src="assets/js/app.js?v=2.1"></script>
+            
+            <!-- App JS -->
+            <script src="assets/js/app.js?v=2.4"></script>
             <?php include "footer.php"; ?>
+
+    <!-- DB Analytics Modal -->
+    <div class="modal fade" id="dbAnalyticsModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-xl">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 1rem; overflow: hidden;">
+                <div class="modal-header bg-dark text-white border-0 py-3">
+                    <div class="d-flex align-items-center">
+                        <div class="bg-primary bg-opacity-25 p-2 rounded-circle me-3 border border-primary border-opacity-50">
+                            <i class="bi bi-graph-up-arrow fs-4 text-info"></i>
+                        </div>
+                        <div>
+                            <h5 class="modal-title fw-bold mb-0" id="dbAnalyticsTitle">Database Analytics</h5>
+                            <small class="text-white-50" id="dbAnalyticsSubtitle">Loading...</small>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"
+                        aria-label="Close"></button>
+                </div>
+                <div class="modal-body bg-light p-4" id="dbAnalyticsBody">
+                    <div class="text-center py-5">
+                        <div class="spinner-border text-primary" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                        <p class="text-muted mt-3">Fetching analytics data...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
 </body>
 
 </html>

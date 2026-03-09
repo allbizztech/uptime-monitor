@@ -740,6 +740,17 @@ body {
     background-clip: text;
 }
 
+.metrics-indicator {
+    z-index: 5;
+    opacity: 0.7;
+    transition: all 0.2s ease;
+}
+
+.monitor-card:hover .metrics-indicator {
+    opacity: 1;
+    transform: scale(1.2);
+}
+
 .hover-lift {
     transition: transform 0.3s ease;
 }

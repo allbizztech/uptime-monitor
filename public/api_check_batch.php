@@ -8,6 +8,9 @@ session_write_close();
 
 header('Content-Type: application/json');
 
+// Disable mysqli exceptions to prevent script halt on connection failure
+mysqli_report(MYSQLI_REPORT_OFF);
+
 $json = file_get_contents('php://input');
 $data = json_decode($json, true);
 
@@ -67,45 +70,142 @@ foreach ($data['items'] as $item) {
     $time = 0;
 
     if ($type === 'server') {
-        // Fetch latest metrics from DB
-        $m_stmt = $conn->prepare("SELECT status, latency, cpu_usage, ram_usage, disk_usage, uptime, created_at FROM server_metrics WHERE server_id = ? ORDER BY id DESC LIMIT 1");
-        $m_stmt->bind_param("i", $id);
-        $m_stmt->execute();
-        $metric = $m_stmt->get_result()->fetch_assoc();
+        // --- SERVER: Always do a live ping for real-time accuracy ---
+        $pingResult = performPing($info['host']);
+        $liveStatus = $pingResult['status'] ? 'up' : 'down';
+        $liveLatency = $pingResult['latency'];
 
-        if ($metric) {
-            $status = strtoupper($metric['status']); // 'UP' or 'DOWN'
-            $color = ($status === 'UP') ? 'success' : 'danger';
-            $time = (int) $metric['latency'];
-            // Add extra metrics
+        // --- NEW: Live SNMP polling ---
+        require_once "../cron/snmp_funcs.php";
+        
+        $cpu = null;
+        $ram = null;
+        $disk = null;
+        $uptime = null;
+        
+        if (!empty($info['snmp_enabled'])) {
+            $snmpData = null;
+            if ($info['snmp_version'] === 'v3') {
+                $snmpData = performSnmpV3($info);
+            } elseif ($info['snmp_version'] === 'v2c') {
+                $snmpData = performSnmpV2c($info);
+            }
+            if ($snmpData) {
+                $cpu = $snmpData['cpu'];
+                $ram = $snmpData['ram'];
+                $disk = $snmpData['disk'];
+                $uptime = $snmpData['uptime'];
+                
+                // If ping failed but SNMP succeeded, it's actually UP
+                if ($liveStatus === 'down') {
+                    $liveStatus = 'up';
+                }
+            }
+        }
+
+        // Save result record with fresh SNMP data
+        $ins = $conn->prepare("INSERT INTO server_metrics (server_id, status, latency, cpu_usage, ram_usage, disk_usage, uptime) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        $ins->bind_param("isddddi", $id, $liveStatus, $liveLatency, $cpu, $ram, $disk, $uptime);
+        $ins->execute();
+
+        $status = strtoupper($liveStatus);
+        $color = ($status === 'UP') ? 'success' : 'danger';
+        $time = (int) $liveLatency;
+
+        // Use the freshly fetched metrics if available, otherwise fetch the last one from DB
+        if ($cpu !== null) {
+            $snmp = [
+                'cpu_usage' => $cpu,
+                'ram_usage' => $ram,
+                'disk_usage' => $disk,
+                'uptime' => $uptime,
+                'created_at' => date('Y-m-d H:i:s'),
+            ];
+        } else {
+            // Fetch latest historical SNMP data
+            $m_stmt = $conn->prepare("SELECT cpu_usage, ram_usage, disk_usage, uptime, created_at FROM server_metrics WHERE server_id = ? AND cpu_usage IS NOT NULL ORDER BY id DESC LIMIT 1");
+            $m_stmt->bind_param("i", $id);
+            $m_stmt->execute();
+            $snmp = $m_stmt->get_result()->fetch_assoc();
+        }
+
+        $result_item = [
+            'id' => $id,
+            'type' => $type,
+            'status' => $status,
+            'color' => $color,
+            'time' => $time,
+        ];
+        if ($snmp) {
+            $result_item['metrics'] = [
+                'cpu' => $snmp['cpu_usage'],
+                'ram' => $snmp['ram_usage'],
+                'disk' => $snmp['disk_usage'],
+                'uptime' => $snmp['uptime'],
+                'last_check' => $snmp['created_at'],
+            ];
+        }
+        $results[] = $result_item;
+        continue;
+    }
+
+    // --- Reset variables ---
+    $status = "DOWN";
+    $color = "danger";
+    $time = 0;
+    $start = microtime(true);
+
+    if ($type === 'db') {
+        $db_host = $info['host'];
+        $db_user = $info['username'];
+        $db_pass = $info['password'];
+        $db_name = $info['dbname'];
+        $db_port = (int) ($info['port'] ?? 3306);
+        if ($db_port <= 0) $db_port = 3306;
+
+        $tmp_conn = mysqli_init();
+        mysqli_options($tmp_conn, MYSQLI_OPT_CONNECT_TIMEOUT, 3);
+        $connected = @mysqli_real_connect($tmp_conn, $db_host, $db_user, $db_pass, $db_name, $db_port);
+        $time = round((microtime(true) - $start) * 1000);
+
+        if ($connected && !$tmp_conn->connect_error) {
+            $status = "UP";
+            $color = "success";
+
+            $db_metrics = ['version' => 'N/A', 'connections' => 'N/A', 'size_mb' => 0];
+
+            // Fetch MySQL Version
+            $v_res = $tmp_conn->query("SELECT VERSION() as v");
+            if ($v_res) {
+                $v_row = $v_res->fetch_assoc();
+                $db_metrics['version'] = $v_row['v'];
+            }
+
+            // Fetch Active Connections
+            $c_res = $tmp_conn->query("SHOW GLOBAL STATUS LIKE 'Threads_connected'");
+            if ($c_res) {
+                $c_row = $c_res->fetch_assoc();
+                $db_metrics['connections'] = $c_row['Value'];
+            }
+
+            // Fetch Database Size
+            $s_res = $tmp_conn->query("SELECT SUM(data_length + index_length) / 1024 / 1024 AS size_mb FROM information_schema.TABLES WHERE table_schema = '$db_name'");
+            if ($s_res) {
+                $s_row = $s_res->fetch_assoc();
+                $db_metrics['size_mb'] = round((float) ($s_row['size_mb'] ?? 0), 2);
+            }
+
+            $tmp_conn->close();
+
             $results[] = [
                 'id' => $id,
                 'type' => $type,
                 'status' => $status,
                 'color' => $color,
                 'time' => $time,
-                'metrics' => [
-                    'cpu' => $metric['cpu_usage'],
-                    'ram' => $metric['ram_usage'],
-                    'disk' => $metric['disk_usage'],
-                    'uptime' => $metric['uptime'],
-                    'last_check' => $metric['created_at']
-                ]
+                'metrics' => $db_metrics
             ];
-            continue; // Skip the live check below
-        }
-    }
-
-    $start = microtime(true);
-
-    if ($type === 'db') {
-        // DB check
-        $tmp_conn = @new mysqli($info['host'], $info['username'], $info['password'], $info['dbname']);
-        $time = round((microtime(true) - $start) * 1000);
-        if (!$tmp_conn->connect_error) {
-            $status = "UP";
-            $color = "success";
-            $tmp_conn->close();
+            continue;
         }
     } else {
         $pingResult = performPing($info['host']);
@@ -114,41 +214,10 @@ foreach ($data['items'] as $item) {
         $time = $pingResult['latency'];
     }
 
-    // Only log manual legacy checks if not server (since servers are logged by poller)
     if ($type !== 'server') {
         $log_stmt = $conn->prepare("INSERT INTO logs (server_id, status, response_time) VALUES (?, ?, ?)");
         $log_stmt->bind_param("isi", $id, $status, $time);
         $log_stmt->execute();
-    }
-
-    // Alerting for Fingerprint
-    if ($type === 'fingerprint') {
-        $alert_enabled = get_setting('fingerprint_alerts_enabled') == '1';
-
-        if ($alert_enabled) {
-            if ($status === "DOWN" && $info['last_alert_status'] === 'UP') {
-                // Atomic update to prevent duplicate alerts
-                $upd = $conn->prepare("UPDATE fingerprints SET last_alert_status = 'DOWN', last_alert_sent_at = NOW() WHERE id = ? AND last_alert_status = 'UP'");
-                $upd->bind_param("i", $id);
-                $upd->execute();
-
-                if ($upd->affected_rows > 0) {
-                    sendAlertEmail($info['name'], $info['host'], "DOWN");
-                }
-            } elseif ($status === "UP" && $info['last_alert_status'] === 'DOWN') {
-                // Atomic update to prevent duplicate alerts
-                $upd = $conn->prepare("UPDATE fingerprints SET last_alert_status = 'UP' WHERE id = ? AND last_alert_status = 'DOWN'");
-                $upd->bind_param("i", $id);
-                $upd->execute();
-
-                if ($upd->affected_rows > 0) {
-                    $incidentStart = $info['last_alert_sent_at'];
-                    sendAlertEmail($info['name'], $info['host'], "UP", $incidentStart);
-                    // Clear the sent_at after sending UP alert
-                    $conn->query("UPDATE fingerprints SET last_alert_sent_at = NULL WHERE id = $id");
-                }
-            }
-        }
     }
 
     $results[] = [
@@ -161,4 +230,3 @@ foreach ($data['items'] as $item) {
 }
 
 echo json_encode($results);
-?>

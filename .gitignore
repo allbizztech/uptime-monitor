@@ -1,6 +1,6 @@
-/vendor/
-/.idea/
-/.vscode/
-.DS_Store
-*.log
-config/db.php
+# /vendor/
+# /.idea/
+# /.vscode/
+# .DS_Store
+# *.log
+# config/db.php

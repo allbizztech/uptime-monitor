@@ -1,0 +1,29 @@
+Table: fingerprints
+id                        int(6) unsigned      NO         PRI                            
+name                      varchar(255)         NO                                        
+host                      varchar(255)         NO                                        
+check_interval            int(11)              YES                   60                  
+last_alert_status         enum('UP','DOWN')    YES                   UP                  
+last_alert_sent_at        timestamp            YES                                       
+sort_order                int(11)              YES        MUL        0                   
+
+Table: servers
+id                        int(11)              NO         PRI                            
+name                      varchar(100)         YES                                       
+host                      varchar(255)         YES                                       
+check_interval            int(11)              YES                   60                  
+sort_order                int(11)              YES        MUL        0                   
+snmp_enabled              tinyint(1)           YES                   0                   
+snmp_version              enum('v1','v2c','v3') NO                    v3                  
+snmp_community            varchar(255)         YES                   public              
+snmp_sec_level            enum('noAuthNoPriv','authNoPriv','authPriv') YES                   authPriv            
+snmp_auth_protocol        enum('MD5','SHA')    YES                   SHA                 
+snmp_auth_passphrase      varchar(255)         YES                                       
+snmp_priv_protocol        enum('DES','AES')    YES                   AES                 
+snmp_priv_passphrase      varchar(255)         YES                                       
+snmp_user                 varchar(255)         YES                                       
+snmp_port                 int(11)              YES                   161                 
+snmp_timeout              int(11)              YES                   1000                
+http_enabled              tinyint(1)           YES                   0                   
+http_url                  varchar(255)         YES                                       
+

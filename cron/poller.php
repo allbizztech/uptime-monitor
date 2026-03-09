@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/snmp_funcs.php';
 
 // Set unlimited execution time for the poller
 set_time_limit(0);
@@ -13,8 +14,6 @@ set_time_limit(0);
 echo "Starting Poller at " . date('Y-m-d H:i:s') . "\n";
 
 // Fetch servers that need checking
-// In a real high-scale system, we might distribute this. 
-// For now, we fetch all active servers.
 $sql = "SELECT * FROM servers";
 $result = $conn->query($sql);
 
@@ -22,7 +21,8 @@ if ($result->num_rows > 0) {
     while ($server = $result->fetch_assoc()) {
         checkServer($server, $conn);
     }
-} else {
+}
+else {
     echo "No servers found.\n";
 }
 
@@ -51,281 +51,133 @@ function checkServer($server, $conn)
             echo "  - HTTP Success! Marking as UP. Latency: {$httpResult['latency']}ms\n";
             $status = 'up';
             $latency = $httpResult['latency'];
-        } else {
+        }
+        else {
             echo "  - HTTP Check failed.\n";
         }
     }
 
     $cpu = null;
     $ram = null;
+    $ram_total = null;
+    $ram_used = null;
     $disk = null;
+    $disk_total = null;
+    $disk_used = null;
     $uptime = null;
 
-    // 2. SNMP Check (Try if UP OR if Enabled, to allow SNMP-only availability)
+    // 2. SNMP Check
     if ($snmpEnabled) {
         $snmpData = null;
         if ($server['snmp_version'] === 'v3') {
             echo "  - Attempting SNMP v3 query...\n";
             $snmpData = performSnmpV3($server);
-        } elseif ($server['snmp_version'] === 'v2c') {
+        }
+        elseif ($server['snmp_version'] === 'v2c') {
             echo "  - Attempting SNMP v2c query...\n";
             $snmpData = performSnmpV2c($server);
-        } else {
+        }
+        else {
             echo "  - SNMP skipped: Version {$server['snmp_version']} not supported yet.\n";
         }
 
         if ($snmpData) {
             $cpu = $snmpData['cpu'];
             $ram = $snmpData['ram'];
+            $ram_total = $snmpData['ram_total'];
+            $ram_used = $snmpData['ram_used'];
             $disk = $snmpData['disk'];
+            $disk_total = $snmpData['disk_total'];
+            $disk_used = $snmpData['disk_used'];
             $uptime = $snmpData['uptime'];
             echo "  - OIDs fetched. CPU: $cpu%, RAM: $ram%, Disk: $disk%\n";
 
-            // If ping failed but SNMP worked, the host is UP
             if ($status === 'down') {
                 echo "  - Host was Ping-DOWN but SNMP-UP. Marking as UP.\n";
                 $status = 'up';
             }
-        } else {
+        }
+        else {
             echo "  - SNMP failure (returned null).\n";
         }
     }
 
     // 3. Save Metrics
-    $stmt = $conn->prepare("INSERT INTO server_metrics (server_id, cpu_usage, ram_usage, disk_usage, uptime, status, latency) VALUES (?, ?, ?, ?, ?, ?, ?)");
-    $stmt->bind_param("idddisd", $serverId, $cpu, $ram, $disk, $uptime, $status, $latency);
+    $stmt = $conn->prepare("INSERT INTO server_metrics (server_id, cpu_usage, ram_usage, ram_total, ram_used, disk_usage, disk_total, disk_used, uptime, status, latency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    // i: integer, d: double, s: string
+    // server_id(i), cpu(d), ram(d), ram_total(d), ram_used(d), disk(d), disk_total(d), disk_used(d), uptime(i), status(s), latency(d)
+    $stmt->bind_param("idddddddisd", $serverId, $cpu, $ram, $ram_total, $ram_used, $disk, $disk_total, $disk_used, $uptime, $status, $latency);
 
     if ($stmt->execute()) {
         echo "  - Metrics saved. Status: $status\n";
-    } else {
+    }
+    else {
         echo "  - Error saving metrics: " . $stmt->error . "\n";
     }
-}
 
-function performPing($host)
-{
-    $startTime = microtime(true);
-    $status = false;
-    $latency = 0;
+    // Alert Logic
+    $lastAlertStatus = $server['last_alert_status'];
+    $lastAlertSentAt = $server['last_alert_sent_at'];
+    $firstDownAt = $server['first_down_at'];
+    $newFirstDownAt = $firstDownAt;
+    $newLastAlertStatus = $lastAlertStatus;
+    $newLastAlertSentAt = $lastAlertSentAt;
 
-    // Windows specific ping
-    // -n 1 = 1 packet
-    // -w 2000 = 2000ms timeout (increased)
-    $cmd = sprintf('ping -n 1 -w 2000 %s', escapeshellarg($host));
-    exec($cmd, $output, $returnVar);
-
-    // echo "    DEBUG: Ping output for $host: " . implode(" | ", $output) . "\n";
-
-    if ($returnVar === 0) {
-        // Parse latency from output
-        // Common formats:
-        // "Reply from 8.8.8.8: bytes=32 time=24ms TTL=116"
-        // "Reply from ... time<1ms ..."
-        foreach ($output as $line) {
-            // Case insensitive search
-            if (stripos($line, 'time=') !== false || stripos($line, 'time<') !== false) {
-                if (preg_match('/time(?:=|<)(\d+)ms/i', $line, $matches)) {
-                    $latency = (float) $matches[1];
-                    if ($latency == 0 && strpos($line, 'time<') !== false)
-                        $latency = 0.9;
-                    $status = true;
-                    break;
+    if ($status === 'down') {
+        if (empty($firstDownAt)) {
+            $newFirstDownAt = date('Y-m-d H:i:s');
+            echo "  - Device first detected DOWN at $newFirstDownAt. Waiting for 1-minute threshold.\n";
+        }
+        else {
+            $downTime = time() - strtotime($firstDownAt);
+            if ($downTime >= 60) {
+                if ($lastAlertStatus !== 'DOWN') {
+                    echo "  - Device DOWN for {$downTime}s. Sending Alert Email...\n";
+                    if (sendAlertEmail($name, $host, 'DOWN', $firstDownAt, 'server')) {
+                        $newLastAlertStatus = 'DOWN';
+                        $newLastAlertSentAt = date('Y-m-d H:i:s');
+                    }
                 }
+                else {
+                    echo "  - Device still DOWN ({$downTime}s). Alert already sent.\n";
+                }
+            }
+            else {
+                echo "  - Device DOWN for {$downTime}s. Waiting for 1-minute threshold.\n";
             }
         }
     }
+    else {
+        if ($lastAlertStatus === 'DOWN') {
+            echo "  - Device recovered. Sending Recovery Email...\n";
+            sendAlertEmail($name, $host, 'UP', $firstDownAt, 'server');
+        }
+        $newFirstDownAt = null;
+        $newLastAlertStatus = 'UP';
+    }
 
-    // If ping failed but we want to force SNMP (useful if ICMP is blocked)
-    // We can't know for sure, but for now we trust the ping.
-
-    return ['status' => $status, 'latency' => $latency];
+    if ($newFirstDownAt !== $firstDownAt || $newLastAlertStatus !== $lastAlertStatus || $newLastAlertSentAt !== $lastAlertSentAt) {
+        $upStmt = $conn->prepare("UPDATE servers SET first_down_at = ?, last_alert_status = ?, last_alert_sent_at = ? WHERE id = ?");
+        $upStmt->bind_param("sssi", $newFirstDownAt, $newLastAlertStatus, $newLastAlertSentAt, $serverId);
+        $upStmt->execute();
+    }
 }
 
-/**
- * Perform a simple HTTP check using cURL
- * Returns ['status' => bool, 'latency' => float]
- */
 function performHttpCheck($url)
 {
     $startTime = microtime(true);
     $ch = curl_init($url);
-
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_NOBODY, true); // HEAD request is faster
+    curl_setopt($ch, CURLOPT_NOBODY, true);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 5); // 5 seconds timeout
+    curl_setopt($ch, CURLOPT_TIMEOUT, 5);
     curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false); // Ignore SSL errors
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
     curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
-
     $response = curl_exec($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $latency = round((microtime(true) - $startTime) * 1000, 2);
-
     curl_close($ch);
-
-    // Consider 2xx and 3xx as UP
     $isUp = ($httpCode >= 200 && $httpCode < 400);
-
     return ['status' => $isUp, 'latency' => $latency];
-}
-
-function performSnmpV2c($server)
-{
-    // Check if SNMP extension is loaded
-    if (!function_exists('snmp2_get')) {
-        echo "  - Error: PHP SNMP extension not loaded.\n";
-        return null;
-    }
-
-    $host = $server['host'];
-    $community = $server['snmp_community'];
-    $timeout = $server['snmp_timeout'] * 1000; // Microseconds
-    $retries = 1;
-
-    // Helper to get SNMP val
-    $get = function ($oid) use ($host, $community, $timeout, $retries) {
-        // Suppress warnings
-        try {
-            $val = @snmp2_get($host, $community, $oid, $timeout, $retries);
-            if ($val === false)
-                return null;
-            return sanitizeSnmpValue($val);
-        } catch (Throwable $e) {
-            return null;
-        }
-    };
-
-    return fetchSnmpMetrics($get);
-}
-
-function performSnmpV3($server)
-{
-    // Check if SNMP extension is loaded
-    if (!function_exists('snmp3_get')) {
-        echo "  - Error: PHP SNMP extension not loaded.\n";
-        return null;
-    }
-
-    $host = $server['host'];
-    $secName = $server['snmp_user'];
-    $secLevel = $server['snmp_sec_level']; // noAuthNoPriv, authNoPriv, authPriv
-    $authProtocol = $server['snmp_auth_protocol']; // MD5, SHA
-    $authPass = $server['snmp_auth_passphrase'];
-    $privProtocol = $server['snmp_priv_protocol']; // DES, AES
-    $privPass = $server['snmp_priv_passphrase'];
-    $timeout = $server['snmp_timeout'] * 1000; // Microseconds
-    $retries = 1;
-
-    // Helper to get SNMP val
-    $get = function ($oid) use ($host, $secName, $secLevel, $authProtocol, $authPass, $privProtocol, $privPass, $timeout, $retries) {
-        // Suppress warnings
-        try {
-            $val = @snmp3_get($host, $secName, $secLevel, $authProtocol, $authPass, $privProtocol, $privPass, $oid, $timeout, $retries);
-            if ($val === false)
-                return null;
-            return sanitizeSnmpValue($val);
-        } catch (Throwable $e) {
-            return null;
-        }
-    };
-
-    return fetchSnmpMetrics($get);
-}
-
-
-function fetchSnmpMetrics($getCallback)
-{
-    try {
-        echo "    > Fetching Uptime...\n";
-        $uptimeRaw = $getCallback('.1.3.6.1.2.1.1.3.0');
-
-        // Critical check: If uptime fetch fails, assume SNMP connection is dead/invalid.
-        if ($uptimeRaw === null) {
-            echo "    > Error: Could not fetch Uptime (Access denied or Timeout).\n";
-            return null;
-        }
-
-        $uptime = parseSnmpTimeTicks($uptimeRaw);
-
-        // CPU: Try ssCpuIdle first (UCD), then hrProcessorLoad (Host Res)
-        $cpu = 0;
-        $cpuIdle = $getCallback('.1.3.6.1.4.1.2021.11.11.0');
-        if ($cpuIdle !== null) {
-            $cpu = 100 - (int) $cpuIdle;
-        } else {
-            // Fallback to load average if idle not found
-            $load = $getCallback('.1.3.6.1.4.1.2021.10.1.3.1');
-            if ($load !== null)
-                $cpu = (float) $load * 100;
-        }
-
-        // RAM
-        $ram = 0;
-        $memTotal = $getCallback('.1.3.6.1.4.1.2021.4.5.0');
-        $memAvail = $getCallback('.1.3.6.1.4.1.2021.4.6.0'); // Real avail
-
-        // If memAvailReal is missing, try memFree (.1.3.6.1.4.1.2021.4.11.0)
-        if ($memAvail === null) {
-            $memFree = $getCallback('.1.3.6.1.4.1.2021.4.11.0');
-            $memBuffer = $getCallback('.1.3.6.1.4.1.2021.4.14.0');
-            $memCached = $getCallback('.1.3.6.1.4.1.2021.4.15.0');
-            if ($memFree !== null) {
-                $memAvail = (int) $memFree + (int) $memBuffer + (int) $memCached;
-            }
-        }
-
-        if ($memTotal > 0 && $memAvail !== null) {
-            $ram = (($memTotal - $memAvail) / $memTotal) * 100;
-        }
-
-        // Disk (Root /)
-        $disk = 0;
-        // Search for "/" index in hrStorageDescr would be better, but expensive.
-        // Trying standard index 1.
-        $diskTotal = $getCallback('.1.3.6.1.2.1.25.2.3.1.5.1');
-        $diskUsed = $getCallback('.1.3.6.1.2.1.25.2.3.1.6.1');
-
-        // If index 1 returns 0, maybe try 31 (common for / on some Linux)
-        if (!$diskTotal) {
-            $diskTotal = $getCallback('.1.3.6.1.2.1.25.2.3.1.5.31');
-            $diskUsed = $getCallback('.1.3.6.1.2.1.25.2.3.1.6.31');
-        }
-
-        if ($diskTotal > 0) {
-            $disk = ($diskUsed / $diskTotal) * 100;
-        }
-
-        return [
-            'cpu' => round($cpu, 2),
-            'ram' => round($ram, 2),
-            'disk' => round($disk, 2),
-            'uptime' => $uptime
-        ];
-
-    } catch (Exception $e) {
-        echo "  - SNMP Exception: " . $e->getMessage() . "\n";
-        return null;
-    }
-}
-
-function sanitizeSnmpValue($val)
-{
-    // defined constants in PHP SNMP lib might output types like "INTEGER: "
-    // We strip everything before the first space if it looks like a type
-    $parts = explode(':', $val, 2);
-    if (count($parts) == 2) {
-        return trim($parts[1]);
-    }
-    return trim($val);
-}
-
-function parseSnmpTimeTicks($val)
-{
-    // Format: Timeticks: (16365445) 1 days, 21:27:34.45
-    // We want raw seconds or ticks.
-    if (preg_match('/^\w+:\s*\((\d+)\)/', $val, $matches)) {
-        return (int) $matches[1]; // Ticks (1/100 sec)
-    }
-    return 0;
 }

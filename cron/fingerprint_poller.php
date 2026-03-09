@@ -44,36 +44,59 @@ while ($info = $result->fetch_assoc()) {
 
     // Alerting Logic
     if ($alert_enabled) {
-        if ($status === "DOWN" && $info['last_alert_status'] === 'UP') {
-            echo "Device detected DOWN. Atomic update... ";
-            $upd = $conn->prepare("UPDATE fingerprints SET last_alert_status = 'DOWN', last_alert_sent_at = NOW() WHERE id = ? AND last_alert_status = 'UP'");
-            $upd->bind_param("i", $id);
-            $upd->execute();
-
-            if ($upd->affected_rows > 0) {
-                echo "Sending email... ";
-                if (sendAlertEmail($name, $host, "DOWN")) {
-                    echo "Sent.\n";
-                } else {
-                    echo "Failed to send.\n";
-                }
+        if ($status === "DOWN") {
+            if ($info['last_alert_status'] === 'UP') {
+                // First detection of DOWN
+                echo "Device detected DOWN. Setting first_down_at... ";
+                $upd = $conn->prepare("UPDATE fingerprints SET last_alert_status = 'DOWN', first_down_at = NOW() WHERE id = ? AND last_alert_status = 'UP'");
+                $upd->bind_param("i", $id);
+                $upd->execute();
+                echo "Done.\n";
             } else {
-                echo "Already handled by another process.\n";
+                // Already DOWN, check if we need to send alert
+                if (empty($info['last_alert_sent_at'])) {
+                    $firstDown = new DateTime($info['first_down_at']);
+                    $now = new DateTime();
+                    $diff = $now->getTimestamp() - $firstDown->getTimestamp();
+
+                    if ($diff >= 60) {
+                        echo "Device DOWN for {$diff}s. Sending alert... ";
+                        $upd = $conn->prepare("UPDATE fingerprints SET last_alert_sent_at = NOW() WHERE id = ? AND last_alert_sent_at IS NULL");
+                        $upd->bind_param("i", $id);
+                        $upd->execute();
+
+                        if ($upd->affected_rows > 0) {
+                            if (sendAlertEmail($name, $host, "DOWN")) {
+                                echo "Sent.\n";
+                            } else {
+                                echo "Failed to send.\n";
+                            }
+                        } else {
+                            echo "Already sent.\n";
+                        }
+                    } else {
+                        echo "Device DOWN for {$diff}s. Waiting for 1-minute threshold.\n";
+                    }
+                }
             }
         } elseif ($status === "UP" && $info['last_alert_status'] === 'DOWN') {
             echo "Device is back UP. Atomic update... ";
-            $upd = $conn->prepare("UPDATE fingerprints SET last_alert_status = 'UP' WHERE id = ? AND last_alert_status = 'DOWN'");
+            $upd = $conn->prepare("UPDATE fingerprints SET last_alert_status = 'UP', first_down_at = NULL WHERE id = ? AND last_alert_status = 'DOWN'");
             $upd->bind_param("i", $id);
             $upd->execute();
 
             if ($upd->affected_rows > 0) {
                 $incidentStart = $info['last_alert_sent_at'];
-                echo "Sending recovery email... ";
-                if (sendAlertEmail($name, $host, "UP", $incidentStart)) {
-                    $conn->query("UPDATE fingerprints SET last_alert_sent_at = NULL WHERE id = $id");
-                    echo "Sent.\n";
+                if ($incidentStart) {
+                    echo "Sending recovery email... ";
+                    if (sendAlertEmail($name, $host, "UP", $incidentStart)) {
+                        $conn->query("UPDATE fingerprints SET last_alert_sent_at = NULL WHERE id = $id");
+                        echo "Sent.\n";
+                    } else {
+                        echo "Failed to send.\n";
+                    }
                 } else {
-                    echo "Failed to send.\n";
+                    echo "Recovery detected before alert was sent. No email needed.\n";
                 }
             } else {
                 echo "Already handled by another process.\n";

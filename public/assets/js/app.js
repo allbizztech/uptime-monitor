@@ -20,53 +20,15 @@ const state = {
     }
 };
 
-// Profile Update Handler
-const profileForm = document.getElementById('profile-form');
-if (profileForm) {
-    profileForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const username = document.getElementById('profile-username').value.trim();
-        const email = document.getElementById('profile-email').value.trim();
-        const password = document.getElementById('profile-password').value;
-        const msgDiv = document.getElementById('profile-msg');
-        const saveBtn = profileForm.querySelector('button[type="submit"]');
-
-        msgDiv.className = 'alert alert-info py-2 small';
-        msgDiv.innerText = 'Saving...';
-        msgDiv.classList.remove('d-none');
-        saveBtn.disabled = true;
-
-        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
-        fetch('api_update_profile.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                username,
-                email,
-                password,
-                csrf_token: csrfToken
-            })
-        })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    msgDiv.className = 'alert alert-success py-2 small';
-                    msgDiv.innerText = 'Profile updated! Refreshing...';
-                    setTimeout(() => window.location.reload(), 1500);
-                } else {
-                    msgDiv.className = 'alert alert-danger py-2 small';
-                    msgDiv.innerText = data.message || 'Update failed';
-                    saveBtn.disabled = false;
-                }
-            })
-            .catch(err => {
-                msgDiv.className = 'alert alert-danger py-2 small';
-                msgDiv.innerText = 'Error saving profile';
-                saveBtn.disabled = false;
-                console.error(err);
-            });
-    });
+function formatBytes(bytes) {
+    if (bytes === null || bytes === undefined || bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
 }
+
+
 
 const pluralMap = {
     server: 'servers',
@@ -149,6 +111,7 @@ function applyFilter(type) {
     if (!selectedSet) return;
 
     let up = 0, down = 0, total = 0;
+    let totalSizeMb = 0;
 
     rows.forEach(row => {
         const id = parseInt(row.id.replace(`${type}-card-`, ''));
@@ -164,6 +127,13 @@ function applyFilter(type) {
                 if (text.includes('UP') || text.includes('ONLINE')) up++;
                 else if (text.includes('DOWN') || text.includes('OFFLINE')) down++;
             }
+
+            if (type === 'db') {
+                const item = state.data.databases.find(d => d.id == id);
+                if (item && item.lastMetrics && item.lastMetrics.size_mb !== undefined) {
+                    totalSizeMb += parseFloat(item.lastMetrics.size_mb);
+                }
+            }
         }
     });
 
@@ -174,6 +144,17 @@ function applyFilter(type) {
     if (totalEl) totalEl.innerText = total;
     if (upEl) upEl.innerText = up;
     if (downEl) downEl.innerText = down;
+
+    if (type === 'db') {
+        const sizeEl = document.getElementById('total-db-size');
+        if (sizeEl) {
+            if (totalSizeMb >= 1024) {
+                sizeEl.innerText = (totalSizeMb / 1024).toFixed(2) + ' GB';
+            } else {
+                sizeEl.innerText = totalSizeMb.toFixed(2) + ' MB';
+            }
+        }
+    }
 }
 
 // Specific Apply Wrappers
@@ -467,11 +448,11 @@ function processBatchChecks() {
     }
 }
 
-function fetchBatchResults(items) {
+function fetchBatchResults(items, live = false) {
     fetch('api_check_batch.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: items })
+        body: JSON.stringify({ items: items, live: live })
     })
         .then(res => res.json())
         .then(results => {
@@ -505,43 +486,112 @@ function fetchBatchResults(items) {
                             uptimeStr = `${d}d ${h}h ${min}m`;
                         }
 
+                        const ramPct = (m.ram !== null) ? parseFloat(m.ram) : 0;
+                        const diskPct = (m.disk !== null) ? parseFloat(m.disk) : 0;
+
+                        const getBarColor = (pct) => {
+                            if (pct >= 90) return 'bg-danger';
+                            if (pct >= 75) return 'bg-warning';
+                            return 'bg-success';
+                        };
+
+                        let absRamHtml = '';
+                        let absDiskHtml = '';
+
+                        if (m.ram_total && m.disk_total) {
+                            absRamHtml = `
+                                <div class="mt-2 text-start">
+                                    <div class="mb-1" style="font-size: 0.70rem;">
+                                        <strong>RAM:</strong> ${formatBytes(m.ram_used)} / ${formatBytes(m.ram_total)} (${ramPct}%)
+                                    </div>
+                                    <div class="progress" style="height: 5px; background-color: rgba(0,0,0,0.1);">
+                                        <div class="progress-bar ${getBarColor(ramPct)}" role="progressbar" style="width: ${ramPct}%" aria-valuenow="${ramPct}" aria-valuemin="0" aria-valuemax="100"></div>
+                                    </div>
+                                </div>
+                            `;
+
+                            absDiskHtml = `
+                                <div class="mt-2 mb-2 text-start">
+                                    <div class="mb-1" style="font-size: 0.70rem;">
+                                        <strong>Disk:</strong> ${formatBytes(m.disk_used)} / ${formatBytes(m.disk_total)} (${diskPct}%)
+                                    </div>
+                                    <div class="progress" style="height: 5px; background-color: rgba(0,0,0,0.1);">
+                                        <div class="progress-bar ${getBarColor(diskPct)}" role="progressbar" style="width: ${diskPct}%" aria-valuenow="${diskPct}" aria-valuemin="0" aria-valuemax="100"></div>
+                                    </div>
+                                </div>
+                            `;
+                        } else {
+                            // Fallback if no absolute sizes available
+                            absRamHtml = `<div class="d-flex justify-content-between mb-0"><span>RAM:</span> <strong>${ramInfo}</strong></div>`;
+                            absDiskHtml = `<div class="d-flex justify-content-between mb-0"><span>Disk:</span> <strong>${diskInfo}</strong></div>`;
+                        }
+
                         const content = `
                             <div class="small">
                                 <div class="d-flex justify-content-between mb-1"><span>CPU:</span> <strong>${cpuInfo}</strong></div>
-                                <div class="d-flex justify-content-between mb-1"><span>RAM:</span> <strong>${ramInfo}</strong></div>
-                                <div class="d-flex justify-content-between mb-1"><span>Disk:</span> <strong>${diskInfo}</strong></div>
-                                <div class="d-flex justify-content-between mb-1"><span>Uptime:</span> <strong>${uptimeStr}</strong></div>
+                                ${absRamHtml}
+                                ${absDiskHtml}
+                                <div class="d-flex justify-content-between mb-1 mt-2"><span>Uptime:</span> <strong>${uptimeStr}</strong></div>
                                 <div class="d-flex justify-content-between"><span>Last Check:</span> <span class="text-muted">${m.last_check}</span></div>
                             </div>
                         `;
 
-                        // Initialize or Update Popover
-                        let popover = bootstrap.Popover.getInstance(card);
-                        if (!popover) {
-                            popover = new bootstrap.Popover(card, {
-                                trigger: 'hover',
-                                html: true,
-                                title: `<i class="bi bi-activity me-2"></i>System Metrics`,
-                                content: content,
-                                placement: 'auto'
-                            });
-                        } else {
-                            popover.setContent({
-                                '.popover-body': content
-                            });
-                        }
+                        updatePopover(card, `<i class="bi bi-activity me-2"></i>System Metrics`, content);
+                    }
+                }
 
-                        // Add visual indicator that metrics are available
-                        if (!card.querySelector('.metrics-indicator')) {
-                            const ind = document.createElement('div');
-                            ind.className = 'metrics-indicator position-absolute top-0 end-0 p-2';
-                            ind.innerHTML = '<i class="bi bi-info-circle-fill text-primary opacity-50"></i>';
-                            card.querySelector('.monitor-card').classList.add('position-relative');
-                            card.querySelector('.monitor-card').appendChild(ind);
-                        }
+                // Handle Metrics Popover for Databases
+                if (res.type === 'db' && res.metrics) {
+                    const card = document.getElementById(cardId);
+                    if (card) {
+                        const m = res.metrics;
+                        // Store metrics in state for aggregation
+                        const dbItem = state.data.databases.find(d => d.id == res.id);
+                        if (dbItem) dbItem.lastMetrics = m;
+
+                        const sizeInfo = (m.size_mb !== undefined) ? (m.size_mb >= 1024 ? (m.size_mb / 1024).toFixed(2) + ' GB' : m.size_mb + ' MB') : 'N/A';
+                        const content = `
+                            <div class="small">
+                                <div class="d-flex justify-content-between mb-1"><span>MySQL Version:</span> <strong>${m.version}</strong></div>
+                                <div class="d-flex justify-content-between mb-1"><span>Active Connections:</span> <strong>${m.connections}</strong></div>
+                                <div class="d-flex justify-content-between mb-1"><span>Database Size:</span> <strong>${sizeInfo}</strong></div>
+                                <div class="d-flex justify-content-between"><span>Status:</span> <strong class="text-success">Healthy</strong></div>
+                            </div>
+                        `;
+                        updatePopover(card, `<i class="bi bi-database me-2"></i>Database Metrics`, content);
                     }
                 }
             });
+
+            function updatePopover(card, title, content) {
+                let popover = bootstrap.Popover.getInstance(card);
+                if (!popover) {
+                    popover = new bootstrap.Popover(card, {
+                        trigger: 'hover',
+                        html: true,
+                        title: title,
+                        content: content,
+                        placement: 'auto',
+                        delay: { "show": 200, "hide": 100 } // Slight delay for premium feel
+                    });
+                } else {
+                    popover.setContent({
+                        '.popover-body': content
+                    });
+                }
+
+                // Add visual indicator that metrics are available
+                if (!card.querySelector('.metrics-indicator')) {
+                    const ind = document.createElement('div');
+                    ind.className = 'metrics-indicator position-absolute top-0 end-0 p-2';
+                    ind.innerHTML = '<i class="bi bi-info-circle-fill text-primary"></i>'; // Removed opacity-50 for more "vibrance"
+                    const monitorCard = card.querySelector('.monitor-card');
+                    if (monitorCard) {
+                        monitorCard.classList.add('position-relative');
+                        monitorCard.appendChild(ind);
+                    }
+                }
+            }
 
             // Update summary counts
             Object.keys(pluralMap).forEach(key => applyFuncs[key]());
@@ -573,7 +623,7 @@ function loadMonitors() {
                             const ivText = iv === 0 ? 'Off' : (iv < 60 ? iv + 's' : (iv < 3600 ? (iv / 60) + 'm' : (iv / 3600) + 'h'));
                             return `
                                 <div class="col-xxl-1-5 col-xl-2 col-lg-3 col-md-4 col-6 mb-3" id="${type}-card-${item.id}">
-                                    <div class="monitor-card" ${type === 'server' ? `onclick="openServerHistory(${item.id})"` : ''} style="${type === 'server' ? 'cursor: pointer;' : ''}">
+                                    <div class="monitor-card" ${type === 'server' ? `onclick="openServerHistory(${item.id})"` : (type === 'db' ? `onclick="openDbAnalytics(${item.id}, '${item.name}')"` : '')} style="${(type === 'server' || type === 'db') ? 'cursor: pointer;' : ''}">
                                         <div class="card-title" title="${item.name}">${item.name}</div>
                                         <div class="card-subtitle">
                                             ${type === 'db' ? `${item.host} | ${item.dbname}` : item.host}
@@ -595,7 +645,7 @@ function loadMonitors() {
 
                     // Initial check
                     const batch = data[plural].map(item => ({ id: item.id, type: type }));
-                    if (batch.length > 0) fetchBatchResults(batch);
+                    if (batch.length > 0) fetchBatchResults(batch, true); // Initial load is live
 
                     if (container) {
                         new Sortable(container, {
@@ -699,6 +749,71 @@ document.addEventListener('DOMContentLoaded', () => {
     initSectionToggles();
     initHeaderToggle();
 
+    // Profile Update Handler
+    const profileForm = document.getElementById('profile-form');
+    if (profileForm) {
+        console.log('Profile form found and listener attached');
+        profileForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const username = document.getElementById('profile-username').value.trim();
+            const email = document.getElementById('profile-email').value.trim();
+            const password = document.getElementById('profile-password').value;
+            const msgDiv = document.getElementById('profile-msg');
+            const saveBtn = profileForm.querySelector('button[type="submit"]');
+
+            msgDiv.className = 'alert alert-info py-2 small';
+            msgDiv.innerText = 'Saving...';
+            msgDiv.classList.remove('d-none');
+            saveBtn.disabled = true;
+
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+            fetch('api_update_profile.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    username,
+                    email,
+                    password,
+                    csrf_token: csrfToken
+                })
+            })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.success) {
+                        msgDiv.className = 'alert alert-success py-2 small';
+                        msgDiv.innerText = 'Profile updated! Refreshing...';
+                        setTimeout(() => window.location.reload(), 1500);
+                    } else {
+                        msgDiv.className = 'alert alert-danger py-2 small';
+                        msgDiv.innerText = data.message || 'Update failed';
+                        saveBtn.disabled = false;
+                    }
+                })
+                .catch(err => {
+                    msgDiv.className = 'alert alert-danger py-2 small';
+                    msgDiv.innerText = 'Error saving profile';
+                    saveBtn.disabled = false;
+                    console.error(err);
+                });
+        });
+    }
+
+    // Explicit Profile Modal Trigger (Backup)
+    const profileBtn = document.querySelector('[data-bs-target="#profileModal"]');
+    if (profileBtn) {
+        console.log('Profile button found');
+        profileBtn.addEventListener('click', (e) => {
+            console.log('Profile button clicked');
+            const targetModal = document.getElementById('profileModal');
+            if (targetModal) {
+                const modal = bootstrap.Modal.getOrCreateInstance(targetModal);
+                modal.show();
+            } else {
+                console.error('Profile modal element not found');
+            }
+        });
+    }
+
     const viewSelector = document.getElementById('dashboard-view');
     if (viewSelector) {
         const savedView = localStorage.getItem('dashboardView') || 'all';
@@ -715,9 +830,21 @@ document.addEventListener('DOMContentLoaded', () => {
         refreshIcon.style.cursor = 'pointer';
         refreshIcon.addEventListener('click', () => {
             refreshIcon.classList.add('spin');
-            loadMonitors().finally(() => {
-                setTimeout(() => refreshIcon.classList.remove('spin'), 1000);
-            });
+            // Re-fetch monitor list and do a LIVE check for all
+            fetch("api_monitors.php")
+                .then(res => res.json())
+                .then(data => {
+                    Object.keys(pluralMap).forEach(type => {
+                        const plural = pluralMap[type];
+                        if (data[plural]) {
+                            const batch = data[plural].map(item => ({ id: item.id, type: type }));
+                            if (batch.length > 0) fetchBatchResults(batch, true); // Explicitly LIVE
+                        }
+                    });
+                })
+                .finally(() => {
+                    setTimeout(() => refreshIcon.classList.remove('spin'), 1000);
+                });
         });
     }
 
@@ -747,47 +874,57 @@ document.addEventListener('DOMContentLoaded', () => {
 
     Object.keys(pluralMap).forEach(setupFilterBtns);
 
-    // Unified Fingerprint Alert Sync & Save
-    const fpAlertToggle = document.getElementById('fingerprint-alert-toggle-btn');
-    const modalAlertSwitch = document.getElementById('fingerprint-alerts-enabled');
+    // Unified Alert Sync & Save Function
+    const setupAlertToggle = (type, settingKey, dashboardId, modalId) => {
+        const dashboardToggle = document.getElementById(dashboardId);
+        const modalToggle = document.getElementById(modalId);
 
-    const handleAlertToggle = (e) => {
-        const isChecked = e.target.checked;
-        const enabled = isChecked ? '1' : '0';
-        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+        const handleToggle = (e) => {
+            const isChecked = e.target.checked;
+            const enabled = isChecked ? '1' : '0';
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
 
-        console.log('Fingerprint Alert Toggle Changed:', enabled);
+            console.log(`${type} Alert Toggle Changed:`, enabled);
 
-        // Sync both UI instantly (programmatic check does NOT trigger another 'change' event)
-        if (fpAlertToggle) fpAlertToggle.checked = isChecked;
-        if (modalAlertSwitch) modalAlertSwitch.checked = isChecked;
+            // Sync both UI elements
+            if (dashboardToggle) dashboardToggle.checked = isChecked;
+            if (modalToggle) modalToggle.checked = isChecked;
 
-        // Visual feedback on dashboard toggle
-        const container = fpAlertToggle?.closest('.alert-box-premium');
-        if (container) container.style.opacity = '0.5';
+            // Visual feedback
+            const container = dashboardToggle?.closest('.alert-box-premium');
+            if (container) container.style.opacity = '0.5';
 
-        fetch('api_save_settings.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                settings: { fingerprint_alerts_enabled: enabled },
-                csrf_token: csrfToken
+            fetch('api_save_settings.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    settings: { [settingKey]: enabled },
+                    csrf_token: csrfToken
+                })
             })
-        })
-            .then(res => res.json())
-            .then(data => {
-                if (container) container.style.opacity = '1';
-                console.log('Alert save result:', data);
-                if (!data.success) console.error('Failed to save alert setting:', data.message);
-            })
-            .catch(err => {
-                if (container) container.style.opacity = '1';
-                console.error('Error saving alert setting:', err);
-            });
+                .then(res => res.json())
+                .then(data => {
+                    if (container) container.style.opacity = '1';
+                    if (!data.success) console.error(`Failed to save ${type} alert setting:`, data.message);
+                })
+                .catch(err => {
+                    if (container) container.style.opacity = '1';
+                    console.error(`Error saving ${type} alert setting:`, err);
+                });
+        };
+
+        if (dashboardToggle) dashboardToggle.addEventListener('change', handleToggle);
+        if (modalToggle) modalToggle.addEventListener('change', handleToggle);
     };
 
-    if (fpAlertToggle) fpAlertToggle.addEventListener('change', handleAlertToggle);
-    if (modalAlertSwitch) modalAlertSwitch.addEventListener('change', handleAlertToggle);
+    // Initialize all alert toggles
+    setupAlertToggle('Fingerprint', 'fingerprint_alerts_enabled', 'fingerprint-alert-toggle-btn', 'fingerprint-alerts-enabled');
+    setupAlertToggle('Server', 'server_alerts_enabled', 'server-alert-toggle-btn', 'server-alerts-enabled');
+    setupAlertToggle('Database', 'db_alerts_enabled', 'db-alert-toggle-btn', 'db-alerts-enabled');
+    setupAlertToggle('Switch', 'switch_alerts_enabled', 'switch-alert-toggle-btn', 'switch-alerts-enabled');
+    setupAlertToggle('AP', 'ap_alerts_enabled', 'ap-alert-toggle-btn', 'ap-alerts-enabled');
+    setupAlertToggle('Storage', 'storage_alerts_enabled', 'storage-alert-toggle-btn', 'storage-alerts-enabled');
+    setupAlertToggle('Camera', 'camera_alerts_enabled', 'camera-alert-toggle-btn', 'camera-alerts-enabled');
 });
 
 // Chart Instances
@@ -796,6 +933,258 @@ let historyCharts = {
     ram: null,
     disk: null,
     latency: null
+};
+
+// DB Analytics Chart Instances
+let dbAnalyticsCharts = {
+    topTables: null,
+    sizeHistory: null
+};
+
+window.openDbAnalytics = function (dbId, dbName) {
+    // Set modal header
+    const title = document.getElementById('dbAnalyticsTitle');
+    const subtitle = document.getElementById('dbAnalyticsSubtitle');
+    const body = document.getElementById('dbAnalyticsBody');
+
+    if (title) title.textContent = `${dbName} — Analytics`;
+    if (subtitle) subtitle.textContent = 'Loading...';
+
+    // Show loading spinner
+    if (body) {
+        body.innerHTML = `
+            <div class="text-center py-5">
+                <div class="spinner-border text-primary" role="status">
+                    <span class="visually-hidden">Loading...</span>
+                </div>
+                <p class="text-muted mt-3">Fetching analytics data...</p>
+            </div>
+        `;
+    }
+
+    // Open modal
+    const modalEl = document.getElementById('dbAnalyticsModal');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+
+    // Destroy existing charts
+    if (dbAnalyticsCharts.topTables) { dbAnalyticsCharts.topTables.destroy(); dbAnalyticsCharts.topTables = null; }
+    if (dbAnalyticsCharts.sizeHistory) { dbAnalyticsCharts.sizeHistory.destroy(); dbAnalyticsCharts.sizeHistory = null; }
+
+    // Fetch analytics
+    fetch(`api_db_analytics.php?database_id=${dbId}`)
+        .then(res => res.json())
+        .then(data => {
+            if (data.error) {
+                if (body) body.innerHTML = `<div class="alert alert-danger m-4"><i class="bi bi-exclamation-triangle me-2"></i>${data.error}</div>`;
+                if (subtitle) subtitle.textContent = 'Error loading data';
+                return;
+            }
+
+            if (subtitle) subtitle.textContent = `Host: ${data.database_name || dbName}`;
+
+            // Build growth badge
+            const growth = data.growth;
+            let growthHtml = '<span class="text-muted small">Insufficient data</span>';
+            if (growth && growth.period !== 'Insufficient data') {
+                const pct = growth.percent;
+                const color = pct > 5 ? 'danger' : (pct > 0 ? 'warning' : 'success');
+                const arrow = pct > 0 ? '↑' : (pct < 0 ? '↓' : '→');
+                growthHtml = `<span class="badge bg-${color} fs-6">${arrow} ${pct}%</span>
+                    <span class="text-muted small ms-2">+${growth.mb_change} MB over ${growth.period}</span>`;
+            }
+
+            // Build forecast badge
+            const forecast = data.forecast;
+            let forecastColor = 'success';
+            let forecastIcon = 'bi-check-circle-fill';
+            if (forecast) {
+                if (forecast.message && forecast.message.startsWith('CRITICAL')) { forecastColor = 'danger'; forecastIcon = 'bi-exclamation-octagon-fill'; }
+                else if (forecast.message && forecast.message.startsWith('WARNING')) { forecastColor = 'warning'; forecastIcon = 'bi-exclamation-triangle-fill'; }
+            }
+            const forecastMsg = forecast ? forecast.message : 'Insufficient data for forecast';
+            const avgMbDay = forecast ? (forecast.daily_growth_mb || 0).toFixed(2) : '0';
+            const currentSizeMb = forecast ? (forecast.current_size_mb || 0) : 0;
+            const currentSizeStr = currentSizeMb >= 1024 ? (currentSizeMb / 1024).toFixed(2) + ' GB' : currentSizeMb + ' MB';
+
+            // Slow queries table
+            let slowQueriesHtml = '<p class="text-muted text-center py-3 small">No slow query data available.</p>';
+            if (data.slow_queries && data.slow_queries.length > 0) {
+                slowQueriesHtml = `
+                    <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                        <table class="table table-sm table-hover small mb-0">
+                            <thead class="table-dark sticky-top">
+                                <tr>
+                                    <th style="min-width:200px;">Query</th>
+                                    <th class="text-end">Avg (ms)</th>
+                                    <th class="text-end">Max (ms)</th>
+                                    <th class="text-end">Exec #</th>
+                                    <th class="text-end">Rows Exam.</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${data.slow_queries.map(q => `
+                                    <tr>
+                                        <td class="text-truncate" style="max-width:260px;" title="${q.query}">${q.query}</td>
+                                        <td class="text-end fw-bold text-${q.avg_ms > 1000 ? 'danger' : (q.avg_ms > 200 ? 'warning' : 'success')}">${q.avg_ms}</td>
+                                        <td class="text-end">${q.max_ms}</td>
+                                        <td class="text-end">${q.exec_count}</td>
+                                        <td class="text-end">${q.rows_examined?.toLocaleString() ?? '-'}</td>
+                                    </tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </div>`;
+            }
+
+            // Render full modal body
+            if (body) {
+                body.innerHTML = `
+                    <!-- Summary KPI Row -->
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-4">
+                            <div class="card border-0 shadow-sm h-100" style="background: linear-gradient(135deg,#6366f1,#8b5cf6); color:#fff; border-radius:0.75rem;">
+                                <div class="card-body p-3 d-flex align-items-center gap-3">
+                                    <i class="bi bi-arrow-up-right-circle-fill fs-2 opacity-75"></i>
+                                    <div>
+                                        <div class="small opacity-75 fw-semibold text-uppercase">Weekly Growth</div>
+                                        <div>${growthHtml}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card border-0 shadow-sm h-100" style="background: linear-gradient(135deg,#0ea5e9,#38bdf8); color:#fff; border-radius:0.75rem;">
+                                <div class="card-body p-3 d-flex align-items-center gap-3">
+                                    <i class="bi bi-check-circle-fill fs-2 opacity-75"></i>
+                                    <div>
+                                        <div class="small opacity-75 fw-semibold text-uppercase">Forecast</div>
+                                        <div class="small fw-bold">${forecastMsg}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card border-0 shadow-sm h-100" style="background: linear-gradient(135deg,#14b8a6,#06b6d4); color:#fff; border-radius:0.75rem;">
+                                <div class="card-body p-3 d-flex align-items-center gap-3">
+                                    <i class="bi bi-hdd-fill fs-2 opacity-75"></i>
+                                    <div>
+                                        <div class="small opacity-75 fw-semibold text-uppercase">Total DB Size</div>
+                                        <div class="fs-5 fw-bold">${currentSizeStr}</div>
+                                        <div class="small opacity-75">${avgMbDay} MB/day avg</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Charts Row -->
+                    <div class="row g-3 mb-4">
+                        <div class="col-lg-6">
+                            <div class="card border-0 shadow-sm" style="border-radius:0.75rem;">
+                                <div class="card-header border-0 fw-bold small text-uppercase" style="background:linear-gradient(90deg,#4f46e5,#7c3aed); color:#fff; border-radius:0.75rem 0.75rem 0 0;">
+                                    <i class="bi bi-bar-chart-fill me-2"></i>Top 10 Tables by Size
+                                </div>
+                                <div class="card-body p-3" style="height:260px;">
+                                    <canvas id="dbTopTablesChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-lg-6">
+                            <div class="card border-0 shadow-sm" style="border-radius:0.75rem;">
+                                <div class="card-header border-0 fw-bold small text-uppercase" style="background:linear-gradient(90deg,#0284c7,#0ea5e9); color:#fff; border-radius:0.75rem 0.75rem 0 0;">
+                                    <i class="bi bi-graph-up me-2"></i>Size History (90 Days)
+                                </div>
+                                <div class="card-body p-3" style="height:260px;">
+                                    <canvas id="dbSizeHistoryChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Slow Queries -->
+                    <div class="card border-0 shadow-sm" style="border-radius:0.75rem; overflow:hidden;">
+                        <div class="card-header border-0 fw-bold small text-uppercase" style="background:linear-gradient(90deg,#dc2626,#f97316); color:#fff;">
+                            <i class="bi bi-lightning-fill me-2"></i>Top 10 Slow Queries
+                        </div>
+                        <div class="card-body p-0">
+                            ${slowQueriesHtml}
+                        </div>
+                    </div>
+                `;
+
+                // Render Top Tables Chart
+                const topTablesCtx = document.getElementById('dbTopTablesChart')?.getContext('2d');
+                if (topTablesCtx && data.top_tables && data.top_tables.length > 0) {
+                    dbAnalyticsCharts.topTables = new Chart(topTablesCtx, {
+                        type: 'bar',
+                        data: {
+                            labels: data.top_tables.map(t => t.table.length > 18 ? t.table.substring(0, 17) + '…' : t.table),
+                            datasets: [{
+                                label: 'Size (MB)',
+                                data: data.top_tables.map(t => t.size_mb),
+                                backgroundColor: 'rgba(99,102,241,0.7)',
+                                borderColor: 'rgba(99,102,241,1)',
+                                borderWidth: 1,
+                                borderRadius: 4
+                            }]
+                        },
+                        options: {
+                            indexAxis: 'y',
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: { callbacks: { label: ctx => ` ${ctx.raw} MB` } }
+                            },
+                            scales: {
+                                x: { beginAtZero: true, ticks: { font: { size: 9 } }, grid: { color: 'rgba(0,0,0,0.05)' } },
+                                y: { ticks: { font: { size: 9 } }, grid: { display: false } }
+                            },
+                            layout: { padding: { right: 10 } }
+                        }
+                    });
+                }
+
+                // Render Size History Chart
+                const histCtx = document.getElementById('dbSizeHistoryChart')?.getContext('2d');
+                if (histCtx && data.history && data.history.length > 0) {
+                    dbAnalyticsCharts.sizeHistory = new Chart(histCtx, {
+                        type: 'line',
+                        data: {
+                            labels: data.history.map(h => h.recorded_at),
+                            datasets: [{
+                                label: 'Size (MB)',
+                                data: data.history.map(h => parseFloat(h.total_size_mb)),
+                                borderColor: 'rgba(14,165,233,1)',
+                                backgroundColor: 'rgba(14,165,233,0.12)',
+                                fill: true,
+                                tension: 0.4,
+                                pointRadius: 3,
+                                borderWidth: 2
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: { callbacks: { label: ctx => ` ${ctx.raw} MB` } }
+                            },
+                            scales: {
+                                x: { ticks: { maxTicksLimit: 6, font: { size: 9 }, maxRotation: 0 }, grid: { display: false } },
+                                y: { beginAtZero: false, ticks: { font: { size: 9 } } }
+                            },
+                            layout: { padding: 5 }
+                        }
+                    });
+                }
+            }
+        })
+        .catch(err => {
+            console.error('DB Analytics error:', err);
+            if (body) body.innerHTML = `<div class="alert alert-danger m-4"><i class="bi bi-exclamation-triangle me-2"></i>Failed to load analytics data.</div>`;
+            if (subtitle) subtitle.textContent = 'Error';
+        });
 };
 
 window.openServerHistory = function (serverId) {
